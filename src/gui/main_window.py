@@ -44,8 +44,10 @@ class MainWindow(QMainWindow):
         # 状態管理
         self.capture_state = CaptureState.STOPPED
         self.is_processing = False
-        
-        # フレームコールバックを設定
+
+        # マルチスレッド間の通信設定
+        # キャプチャスレッドからメインスレッド（GUI）へのフレーム転送
+        # engine側のコールバックは別スレッドから呼ばれるため、Qtシグナルを使用して安全にGUIを更新
         self.engine.set_frame_callback(self._on_frame_received)
         self.frame_received.connect(self._update_preview)
         
@@ -200,23 +202,33 @@ class MainWindow(QMainWindow):
         self._update_plugin_list()
     
     def _on_source_type_changed(self, index: int) -> None:
-        """ソースタイプが変更された"""
+        """
+        ソースタイプが変更された時の処理
+
+        ユーザーが選択したソースタイプに応じて、利用可能なソースのリストを更新
+        """
         self.source_combo.clear()
-        
+
         if index == 0:  # 画面全体
+            # 接続されているディスプレイの数を取得
+            # 一時的にScreenCaptureインスタンスを作成し、情報取得後すぐに解放
             screen_capture = ScreenCapture()
             display_count = screen_capture.get_display_count()
             screen_capture.cleanup()
-            
+
+            # 各ディスプレイをコンボボックスに追加
             for i in range(display_count):
                 self.source_combo.addItem(f"ディスプレイ {i + 1}", i + 1)
-        
+
         elif index == 1:  # ウィンドウ
+            # システム上の全てのウィンドウを列挙
+            # WindowCapture.get_window_list()はプラットフォーム別の実装を呼び出す
             windows = WindowCapture.get_window_list()
             for window in windows:
                 self.source_combo.addItem(window['title'], window)
-        
+
         elif index == 2:  # プラグイン
+            # ロード済みのプラグインリストを取得
             plugins = self.engine.get_available_plugins()
             for plugin_name in plugins:
                 self.source_combo.addItem(plugin_name, plugin_name)
@@ -344,25 +356,32 @@ class MainWindow(QMainWindow):
     def _on_frame_received(self, frame: np.ndarray) -> None:
         """
         フレーム受信時のコールバック (別スレッドから呼ばれる)
-        
+
         Args:
             frame: フレームデータ
+
+        このメソッドはキャプチャスレッドから呼ばれるため、直接GUIを更新してはいけない
+        Qtシグナルを使用してメインスレッドに転送する必要がある
         """
-        # メインスレッドに転送
+        # Qtシグナルを発行してメインスレッドに転送
+        # これによりスレッドセーフにGUIを更新できる
         self.frame_received.emit(frame)
     
     def _update_preview(self, frame: np.ndarray) -> None:
         """
         プレビューを更新 (メインスレッドで実行)
-        
+
         Args:
             frame: フレームデータ
+
+        Qtシグナル経由で呼ばれるため、メインスレッドで実行されることが保証される
         """
         try:
             height, width, _ = frame.shape
             bytes_per_line = 3 * width
-            
-            # QImageに変換
+
+            # numpy配列（RGB形式）からQtのQImageオブジェクトに変換
+            # QImageはQtで画像を扱うための基本クラス
             q_image = QImage(
                 frame.data,
                 width,
@@ -370,8 +389,10 @@ class MainWindow(QMainWindow):
                 bytes_per_line,
                 QImage.Format_RGB888
             )
-            
-            # スケーリングしてプレビューに表示
+
+            # QImageからQPixmapに変換し、プレビューウィジェットのサイズに合わせてスケーリング
+            # KeepAspectRatio: アスペクト比を維持
+            # SmoothTransformation: 高品質なスケーリング
             pixmap = QPixmap.fromImage(q_image)
             scaled_pixmap = pixmap.scaled(
                 self.preview_image.size(),
@@ -379,7 +400,7 @@ class MainWindow(QMainWindow):
                 Qt.SmoothTransformation
             )
             self.preview_image.setPixmap(scaled_pixmap)
-            
+
         except Exception as e:
             logger.error(f"プレビュー更新エラー: {e}")
     
@@ -405,20 +426,29 @@ class MainWindow(QMainWindow):
         self.error_label.setText("")
     
     def closeEvent(self, event) -> None:
-        """ウィンドウクローズ時の処理"""
+        """
+        ウィンドウクローズ時の処理
+
+        Qtのウィンドウが閉じられる時に自動的に呼ばれる
+        リソースの適切な解放と設定の保存を行う
+        """
         logger.info("アプリケーションを終了中...")
-        
-        # 仮想カメラを停止
+
+        # 仮想カメラが動作中の場合は停止
+        # スレッドの安全な終了とデバイスの解放を行う
         if self.engine.is_running():
             self.engine.stop_virtual_camera()
-        
-        # エンジンをクリーンアップ
+
+        # エンジンの全リソースをクリーンアップ
+        # キャプチャソース、仮想カメラ、プラグイン等の解放
         self.engine.cleanup()
-        
-        # 設定を保存
+
+        # 現在のウィンドウサイズを設定に保存
+        # 次回起動時に同じサイズでウィンドウを開く
         self.config.set('ui.window_width', self.width())
         self.config.set('ui.window_height', self.height())
         self.config.save()
-        
+
+        # ウィンドウのクローズを許可
         event.accept()
         logger.info("アプリケーションを終了しました")

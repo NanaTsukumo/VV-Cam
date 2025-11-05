@@ -53,50 +53,54 @@ if sys.platform == 'win32':
         def capture_frame(self) -> Optional[np.ndarray]:
             """
             フレームをキャプチャ
-            
+
             Returns:
                 RGB形式のnumpy array、失敗時はNone
             """
             if not self.hwnd:
                 return None
-            
+
             try:
-                # ウィンドウの矩形を取得
+                # ウィンドウのサイズと位置を取得
+                # GetWindowRectは画面座標系での矩形を返す
                 left, top, right, bottom = win32gui.GetWindowRect(self.hwnd)
                 width = right - left
                 height = bottom - top
-                
-                # デバイスコンテキストを取得
+
+                # Windows GDI APIを使用してウィンドウをキャプチャ
+                # デバイスコンテキスト（DC）を取得 - 描画先を表すハンドル
                 hwnd_dc = win32gui.GetWindowDC(self.hwnd)
                 mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
                 save_dc = mfc_dc.CreateCompatibleDC()
-                
-                # ビットマップを作成
+
+                # ビットマップオブジェクトを作成してキャプチャ内容を格納
                 bitmap = win32ui.CreateBitmap()
                 bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
                 save_dc.SelectObject(bitmap)
-                
-                # ウィンドウをキャプチャ
+
+                # PrintWindow APIでウィンドウの内容をビットマップにコピー
+                # 引数3は描画フラグ（PW_RENDERFULLCONTENT = 3）で、ウィンドウ全体を描画
                 result = windll.user32.PrintWindow(self.hwnd, save_dc.GetSafeHdc(), 3)
-                
-                # ビットマップをnumpy arrayに変換
+
+                # ビットマップデータをバイト列として取得し、numpy配列に変換
                 bmpinfo = bitmap.GetInfo()
                 bmpstr = bitmap.GetBitmapBits(True)
                 frame = np.frombuffer(bmpstr, dtype=np.uint8)
                 frame = frame.reshape((height, width, 4))
-                
-                # BGRA -> RGB
-                frame = frame[:, :, :3]
-                frame = frame[:, :, ::-1]
-                
-                # クリーンアップ
+
+                # ピクセルフォーマット変換: BGRA -> RGB
+                frame = frame[:, :, :3]  # アルファチャンネルを削除
+                frame = frame[:, :, ::-1]  # チャンネルを反転 (BGR -> RGB)
+
+                # GDIリソースの解放（メモリリーク防止）
                 win32gui.DeleteObject(bitmap.GetHandle())
                 save_dc.DeleteDC()
                 mfc_dc.DeleteDC()
                 win32gui.ReleaseDC(self.hwnd, hwnd_dc)
-                
+
+                # PrintWindowが成功した場合のみフレームを返す
                 return frame if result == 1 else None
-                
+
             except win32ui.error as e:
                 logger.error(f"ウィンドウへのアクセスに失敗しました: {e}")
                 return None
@@ -111,21 +115,25 @@ if sys.platform == 'win32':
         def get_window_list() -> List[Dict[str, str]]:
             """
             利用可能なウィンドウのリストを取得
-            
+
             Returns:
                 ウィンドウ情報のリスト
             """
             windows = []
-            
+
+            # EnumWindowsで全てのトップレベルウィンドウを列挙
+            # コールバック関数が各ウィンドウに対して呼ばれる
             def callback(hwnd, extra):
+                # 可視ウィンドウのみを対象とする
                 if win32gui.IsWindowVisible(hwnd):
                     title = win32gui.GetWindowText(hwnd)
+                    # タイトルが存在するウィンドウのみをリストに追加
                     if title:
                         windows.append({
                             'hwnd': hwnd,
                             'title': title
                         })
-            
+
             win32gui.EnumWindows(callback, None)
             return windows
         
@@ -183,37 +191,40 @@ elif sys.platform == 'darwin':
         def capture_frame(self) -> Optional[np.ndarray]:
             """
             フレームをキャプチャ
-            
+
             Returns:
                 RGB形式のnumpy array、失敗時はNone
             """
             if not self.window_id:
                 return None
-            
+
             try:
-                # ウィンドウをキャプチャ
+                # macOS Quartz APIを使用してウィンドウをキャプチャ
+                # CGWindowListCreateImageでウィンドウIDからCGImageを生成
+                # CGRectNull = ウィンドウ全体、kCGWindowImageDefault = 標準の描画オプション
                 image_ref = CGWindowListCreateImage(
                     CGRectNull,
                     kCGWindowListOptionOnScreenOnly,
                     self.window_id,
                     kCGWindowImageDefault
                 )
-                
+
                 if not image_ref:
                     return None
-                
-                # PILイメージに変換
+
+                # Core GraphicsのCGImageからPILイメージに変換
+                # PILを経由することで、numpy配列への変換が容易になる
                 pil_image = Image.frombytes(
                     'RGB',
                     (image_ref.width, image_ref.height),
                     image_ref
                 )
-                
-                # numpy arrayに変換
+
+                # PILイメージをnumpy配列（RGB形式）に変換
                 frame = np.array(pil_image)
-                
+
                 return frame
-                
+
             except AttributeError as e:
                 logger.error(f"ウィンドウIDが無効です: {e}")
                 return None

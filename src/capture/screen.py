@@ -34,22 +34,24 @@ class ScreenCapture:
     def capture_frame(self) -> Optional[np.ndarray]:
         """
         フレームをキャプチャ
-        
+
         Returns:
             RGB形式のnumpy array、失敗時はNone
         """
         try:
-            # スクリーンショットを取得
+            # mssライブラリを使用して指定ディスプレイのスクリーンショットを取得
+            # monitorsリストには [0:全画面, 1:ディスプレイ1, 2:ディスプレイ2, ...] が格納されている
             monitor = self.monitors[self.display_index]
             screenshot = self.sct.grab(monitor)
-            
-            # numpy arrayに変換 (BGRA -> RGB)
+
+            # mssが返すスクリーンショットをnumpy配列に変換
+            # mssはBGRA形式で返すため、RGB形式に変換する必要がある
             frame = np.array(screenshot)
-            frame = frame[:, :, :3]  # アルファチャンネルを削除
-            frame = frame[:, :, ::-1]  # BGR -> RGB
-            
+            frame = frame[:, :, :3]  # アルファチャンネルを削除 (BGRA -> BGR)
+            frame = frame[:, :, ::-1]  # チャンネルを反転 (BGR -> RGB)
+
             return frame
-            
+
         except IndexError as e:
             logger.error(f"ディスプレイ{self.display_index}にアクセスできません: {e}")
             return None

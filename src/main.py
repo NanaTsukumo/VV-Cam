@@ -32,23 +32,29 @@ logger = logging.getLogger(__name__)
 def main():
     """メインアプリケーション"""
     logger.info("VV-Cam起動中...")
-    
-    # 設定の読み込み
+
+    # アプリケーション設定ファイルの読み込み処理
+    # ユーザーのホームディレクトリ配下の.vv-cam/config.jsonから設定を読み込む
+    # ファイルが存在しない場合はデフォルト設定を使用し、新規作成する
     config = Config()
     config.load()
-    
-    # Qtアプリケーションの作成
+
+    # PySide6を使用したQtアプリケーションの初期化
+    # GUIイベントループを管理し、すべてのウィジェットの親となる
     app = QApplication(sys.argv)
     app.setApplicationName("VV-Cam")
     app.setOrganizationName("VV-Cam Project")
-    
-    # メインウィンドウの作成と表示
+
+    # メインウィンドウの生成と画面表示
+    # 設定オブジェクトを渡すことで、ウィンドウサイズやカメラ設定を反映
     window = MainWindow(config)
     window.show()
-    
+
     logger.info("VV-Cam起動完了")
-    
-    # アプリケーションの実行
+
+    # Qtイベントループの開始
+    # ユーザーがウィンドウを閉じるまでイベント処理を継続
+    # exec()の戻り値をsys.exitに渡すことで、適切な終了コードでプロセスを終了
     sys.exit(app.exec())
 
 
